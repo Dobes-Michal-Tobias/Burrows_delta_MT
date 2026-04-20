@@ -1,0 +1,25 @@
+# Virtual environment
+venv/
+env/
+.env/
+.venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.pyc
+
+# VSCode — keep settings.json if you want, but these are machine-specific
+.vscode/launch.json
+.vscode/settings.json
+
+# Pyright / Pylance config (machine-specific paths)
+pyrightconfig.json
+
+# macOS
+.DS_Store
+
+# Windows
+Thumbs.db
