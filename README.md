@@ -1,6 +1,6 @@
 # Burrows' Delta — Stylometric Analysis of Shakespeare Sonnet Translations
 
-A Python pipeline for stylometric analysis of Czech **human translations (HT)** and **machine translations (MT)** of Shakespeare's sonnets, using Burrows' Delta as the distance measure.
+A Python pipeline for stylometric analysis of Czech **human translations (HT)** and **machine translations (MT)** of Shakespeare's sonnets, using Burrows' Delta as the core distance measure.
 
 ---
 
@@ -12,19 +12,15 @@ This pipeline is inspired by and methodologically grounded in:
 
 The article is included in this repository as [`Burrows Delta as a Convergent Validator...pdf`](./Burrows%20%20Delta%20as%20a%20Convergent%20Validator%20%20Stylometric%20Analysis%20for%20Complementary%20Machine%20Translation%20Evaluation.pdf) under its original **Open Access CC BY 4.0** licence.
 
-Burrows' Delta measures stylistic distance between texts by:
-1. Identifying the *N* Most Frequent Words (MFW) across the entire corpus — referred to as **stopwords** in the stylometric sense, i.e. function words that carry the strongest authorship/style signal.
-2. Computing **relative frequencies** of those MFW for each text.
-3. Normalising frequencies to **Z-scores** so that all words contribute on equal scale.
-4. Calculating pairwise **Manhattan distance** over Z-score vectors: Δ(A, B) = (1/N) Σ |z(A,w) − z(B,w)|
-
-A lower Delta indicates greater stylistic similarity.
+**Burrows' Delta** is a measure of stylistic distance widely used in authorship attribution and translation studies. The central insight is that authors and translators unconsciously reproduce characteristic patterns in how they use the most common words of a language — particularly function words such as prepositions, conjunctions, and particles. These patterns are stable, largely involuntary, and therefore discriminative. A lower Delta value between two texts means they are *more* stylistically similar.
 
 ---
 
-## Corpus
+## Corpus Design
 
-The corpus consists of **Sonnets 1–10** in Czech translation, organised by translator or MT system:
+The corpus was compiled collaboratively by students of the seminar **Current Approaches to Grammar Theory**, led by doc. Mgr. Dan Faltýnek, Ph.D. (Department of General Linguistics, Palacký University Olomouc).
+
+It consists of Czech translations of **Sonnets 1–10**, organised by translator or MT system:
 
 | Folder | Group tag | Type |
 |--------|-----------|------|
@@ -32,7 +28,105 @@ The corpus consists of **Sonnets 1–10** in Czech translation, organised by tra
 | `Václav Z. J. Pinkava/` | `VZJP` | Human translation |
 | `Strojove preklady Sonety/` | `GPT` / `DeepL` / `Google` | Machine translation |
 
-The original Shakespeare texts (`sonety_WS/`) are **excluded from the analysis** by default — comparing Czech translations against their English source via Delta would conflate language distance with stylistic distance, masking the HT vs. MT signal.
+**Why are the original Shakespeare texts excluded?**
+The `sonety_WS/` folder (original English) is excluded from the analysis by default. Including it would conflate *language distance* (English vs. Czech) with *stylistic distance* between translators — the English originals would trivially dominate the Delta space and mask the HT vs. MT signal we are investigating. The analysis is intentionally restricted to Czech-language texts only.
+
+---
+
+## Pipeline — Step by Step
+
+The full pipeline is implemented in [`src/stylometry.py`](src/stylometry.py) and orchestrated by [`main.py`](main.py).
+
+### Step 1 — Text Loading (`load_texts`)
+
+The loader walks all subdirectories under `data/` recursively and reads every `.txt` file (UTF-8). Because the original filenames follow inconsistent naming conventions across folders (`sonet 1_JV.txt`, `Sonnet 1_strojovy preklad GPT.txt`, `sonnet_1 google translate.txt`), labels are derived algorithmically:
+
+- The **group tag** (`JV`, `VZJP`, `GPT`, `DeepL`, `Google`) is resolved from the folder name via a lookup table; for the machine translation folder, it falls back to keyword detection in the filename.
+- The **sonnet number** is extracted by finding the first integer in the filename with a regular expression and zero-padding it to two digits.
+
+The result is a consistent label space: `JV_s01`, `VZJP_s03`, `GPT_s07`, `DeepL_s10`, etc.
+
+### Step 2 — Tokenisation (`tokenize`)
+
+Each text is lowercased, typographic quotation marks and apostrophes are normalised, and all non-word characters (punctuation, numbers) are removed. The tokeniser uses Python's Unicode-aware `\w` class, so **Czech diacritics** (á, č, ě, š, ž, ř, …) are preserved without transliteration — `být` and `byt` remain distinct tokens.
+
+English contractions (`don't`, `'tis`) are collapsed to a single token by stripping the apostrophe.
+
+### Step 3 — Most Frequent Words / MFW (`get_mfw`)
+
+The *N* most frequent words are identified by aggregating token counts across the **entire corpus**. The default is N = 100; it can be changed via `--mfw`.
+
+These words constitute the **feature space** — referred to in stylometric tradition as *stopwords*, not because they are removed, but precisely because they are *kept* as the primary signal. This is a shared vocabulary: every text is subsequently represented by the same N dimensions, even if a given word never appears in it (frequency = 0).
+
+The MFW list is saved to `output/mfw_stopwords.csv` for inspection.
+
+### Step 4 — Relative Frequency Matrix (`build_frequency_matrix`)
+
+For each text and each MFW, the pipeline computes the **relative frequency**:
+
+```
+freq(text, word) = count(word in text) / total_words(text)
+```
+
+Using relative rather than raw frequencies normalises for text length, making texts of different sizes (individual sonnets vs. larger units) directly comparable. The result is a matrix of shape *(num_texts × N)*.
+
+### Step 5 — Z-Score Normalisation (`compute_zscores`)
+
+Raw relative frequencies are transformed into **Z-scores** for each word across the corpus:
+
+```
+z(text, w) = ( freq(text, w) − μ_w ) / σ_w
+```
+
+where μ_w and σ_w are the corpus-wide mean and standard deviation for word *w* (sample std, ddof = 1).
+
+Z-scoring serves two purposes:
+1. It removes the absolute frequency bias — a very common word does not dominate a rare one simply by occurring more often.
+2. It makes the contribution of every word commensurable regardless of its base rate in the language.
+
+Words with zero variance (identical frequency in every text) are set to 0 — they carry no discriminating information.
+
+### Step 6 — Burrows' Delta (`burrows_delta`)
+
+Pairwise stylistic distance is computed for all text pairs as the **mean absolute difference of Z-score vectors** — equivalent to the Manhattan (L1) distance scaled by N:
+
+```
+Δ(A, B) = (1/N) · Σ_w | z(A, w) − z(B, w) |
+```
+
+The result is a symmetric *num_texts × num_texts* distance matrix saved to `output/delta_matrix.csv`. Lower values indicate greater stylistic proximity.
+
+---
+
+## Visualisations
+
+All plots colour each data point by its group tag (`JV`, `VZJP`, `GPT`, `DeepL`, `Google`) for immediate visual grouping.
+
+### Dendrogram (`output/dendrogram.png`)
+
+Hierarchical agglomerative clustering is applied to the condensed Delta distance matrix using Ward linkage (default) or an alternative method (`--linkage complete|average|single`). The result is a **dendrogram** whose branch heights directly correspond to Burrows' Delta: texts joined at a lower height are more stylistically similar.
+
+Ward linkage minimises within-cluster variance and typically produces the cleanest partitions. If branch lengths appear distorted, switching to `complete` linkage is recommended, as it makes fewer assumptions about the geometry of the distance space.
+
+### MDS — Multidimensional Scaling (`output/mds.png`)
+
+Classical MDS (also known as Principal Coordinate Analysis, PCoA) projects the pairwise Delta matrix into two dimensions while preserving inter-text distances as faithfully as possible. This is the **standard visualisation in stylometry** because it uses the precomputed Delta values directly — spatial distances in the plot reflect Burrows' Delta.
+
+The algorithm double-centres the squared distance matrix and eigendecomposes it; the two axes correspond to the top eigenvectors scaled by √eigenvalue. The percentage of variance explained by each axis is shown on the axis labels and printed to the console.
+
+No external dependencies (e.g. scikit-learn) are required; the implementation uses NumPy only.
+
+### PCA — Principal Component Analysis (`output/pca.png`)
+
+PCA is computed via SVD on the Z-score feature matrix (not the distance matrix). It is a **complementary view to MDS**: while MDS shows *how far apart* the texts are, PCA additionally reveals *which words* drive the separation via a **biplot** — grey arrows pointing in the direction each word pulls the texts.
+
+This is particularly useful for seminar discussion: one can point to a cluster and say "these texts are grouped here because they systematically overuse word X relative to the corpus mean."
+
+The top 10 words by combined PC1+PC2 loading magnitude are drawn as arrows (disable with `--no-biplot`).
+
+### Heatmap (`output/heatmap.png`)
+
+The full pairwise Delta matrix is rendered as an annotated **clustermap** (seaborn). The colour gradient encodes distance (yellow = close, red = distant); row and column ordering follows hierarchical clustering, mirroring the dendrogram. Numeric Delta values are annotated directly in each cell when the matrix is small enough (≤ 20 texts).
 
 ---
 
@@ -44,7 +138,7 @@ The original Shakespeare texts (`sonety_WS/`) are **excluded from the analysis**
 ├── src/
 │   └── stylometry.py            # Core pipeline (loading, MFW, Z-scores, Delta, plots)
 ├── output/                      # Generated on first run
-│   ├── mfw_stopwords.csv        # Ranked MFW list used as features
+│   ├── mfw_stopwords.csv        # Ranked MFW list (stopwords) used as features
 │   ├── delta_matrix.csv         # Full pairwise Burrows' Delta matrix
 │   ├── dendrogram.png           # Hierarchical clustering dendrogram
 │   ├── mds.png                  # 2D MDS projection of Delta distances
@@ -52,8 +146,7 @@ The original Shakespeare texts (`sonety_WS/`) are **excluded from the analysis**
 │   └── heatmap.png              # Annotated Delta distance heatmap
 ├── main.py                      # Entry point
 ├── requirements.txt
-├── pyrightconfig.json
-└── .vscode/launch.json          # VSCode debugger configuration
+└── README.md
 ```
 
 ---
@@ -84,43 +177,27 @@ python main.py
 # Use top 200 most frequent words
 python main.py --mfw 200
 
-# Change hierarchical clustering method
+# Change hierarchical clustering linkage method
 python main.py --linkage complete
 
-# Disable word-loading arrows on PCA plot
+# Disable word-loading arrows on the PCA biplot
 python main.py --no-biplot
 ```
 
-Alternatively, use the pre-configured **VSCode debugger** (`Ctrl+Shift+D` → *Run Burrows Delta (defaults)* → `F5`).
-
----
-
-## Output Description
-
-| File | Description |
-|------|-------------|
-| `mfw_stopwords.csv` | The *N* most frequent words (stopwords) used as stylometric features, ranked by corpus frequency |
-| `delta_matrix.csv` | Symmetric N×N matrix of pairwise Burrows' Delta values |
-| `dendrogram.png` | Hierarchical clustering tree; texts joined at lower height are more similar |
-| `mds.png` | Classical MDS (PCoA) — 2D projection that preserves Delta distances; the standard visualisation in stylometry |
-| `pca.png` | PCA of raw Z-score feature vectors with biplot arrows indicating which function words drive the separation |
-| `heatmap.png` | Colour-coded Delta matrix with clustering on both axes; shows exact numeric distances at a glance |
-
-Each plot colours texts by translator/system prefix (`JV`, `VZJP`, `GPT`, `DeepL`, `Google`) for immediate visual grouping.
+To update `requirements.txt` after installing new packages:
+```bash
+pip freeze > requirements.txt
+```
 
 ---
 
 ## Dependencies
 
 ```
-numpy
-pandas
-matplotlib
-scipy
-seaborn
+numpy, pandas, matplotlib, scipy, seaborn
 ```
 
-No external NLP libraries are required. The tokeniser is Unicode-aware and handles Czech diacritics (á, č, ě, š, ž, ř, …) natively.
+No external NLP libraries are required. The tokeniser is Unicode-aware and handles Czech diacritics natively.
 
 ---
 
