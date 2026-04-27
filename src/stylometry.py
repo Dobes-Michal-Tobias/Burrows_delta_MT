@@ -70,13 +70,18 @@ _FOLDER_TO_GROUP: dict[str, str | None] = {
     "sonety_jv":                    "JV",
     "václav z. j. pinkava":         "VZJP",
     "strojove preklady sonety":     None,   # group determined from filename
+    "mt_sonety-novy":               None,   # mixed folder — group from filename
 }
 
-# Keywords inside filenames that identify the MT system (checked lowercase).
-_MT_KEYWORDS: list[tuple[str, str]] = [
+# Substrings searched (lowercase) inside the filename stem to determine group.
+# Order matters: more specific patterns first.
+_FILENAME_KEYWORDS: list[tuple[str, str]] = [
     ("google",  "Google"),
+    ("gemini",  "Gemini"),
     ("deepl",   "DeepL"),
     ("gpt",     "GPT"),
+    ("_vzjp",   "VZJP"),   # underscore prevents accidental matches
+    ("_jv",     "JV"),
 ]
 
 
@@ -99,7 +104,7 @@ def _derive_label(folder_name: str | None, file_stem: str) -> str:
     # Determine group
     group: str | None = _FOLDER_TO_GROUP.get(folder_lower)
     if group is None:
-        for keyword, tag in _MT_KEYWORDS:
+        for keyword, tag in _FILENAME_KEYWORDS:
             if keyword in stem_lower:
                 group = tag
                 break
